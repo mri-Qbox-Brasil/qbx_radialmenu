@@ -1,10 +1,12 @@
 {
   "error": {
     "no_people_nearby": "W pobliżu nie ma graczy.",
+    "no_vehicle_nearby": "W pobliżu nie ma pojazdu do przewrócenia.",
     "no_vehicle_found": "Nie znaleziono pojazdu.",
     "extra_deactivated": "Dodatek %s został dezaktywowany.",
     "extra_not_present": "Dodatek %s nie jest dostępny w tym pojeździe.",
     "not_driver": "Nie jesteś kierowcą tego pojazdu.",
+    "not_in_vehicle": "Nie jesteś w pojeździe.",
     "vehicle_driving_fast": "Ten pojazd jedzie zbyt szybko.",
     "seat_occupied": "To miejsce jest zajęte.",
     "race_harness_on": "Masz pasy bezpieczeństwa wyścigowe. Nie możesz się przesiadać.",
@@ -23,7 +25,8 @@
   },
   "success": {
     "extra_activated": "Dodatek %s został aktywowany.",
-    "entered_trunk": "Jesteś w bagażniku."
+    "entered_trunk": "Jesteś w bagażniku.",
+    "flipped_car": "Pojazd został pomyślnie przewrócony!"
   },
   "info": {
     "no_variants": "Wygląda na to, że nie ma żadnych wariantów dla tego.",

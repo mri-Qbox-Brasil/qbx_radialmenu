@@ -2,6 +2,7 @@ local config = require 'config.client'
 local inTrunk = false
 local isKidnapped = false
 local isKidnapping = false
+local trunkPlate
 local cam = 0
 local disabledTrunk = {
     [`penetrator`] = "penetrator",
@@ -65,6 +66,14 @@ local function TrunkCam(bool)
     end
 end
 
+local function resetTrunkState()
+    inTrunk = false
+    isKidnapped = false
+    TriggerServerEvent('qb-trunk:server:setTrunkBusy', trunkPlate, false)
+    StopAnimTask(cache.ped, "fin_ext_p1-7", "cs_devin_dual-7", 1.0)
+    TrunkCam(false)
+end
+
 local function getClosestPlayer(distance)
     local coords = GetEntityCoords(cache.ped)
     local player, playerPed = lib.getClosestPlayer(coords, (distance or 2.5))
@@ -85,11 +94,20 @@ RegisterNetEvent('qb-trunk:client:KidnapTrunk', function()
     local closestPlayer = getClosestPlayer()
     if not closestPlayer then return end
 
-    local closestVehicle = lib.getClosestVehicle(GetEntityCoords(cache.ped))
-    if not isKidnapping or not closestVehicle then return exports.qbx_core:Notify(locale("error.not_kidnapped"), 'error') end
+    if not isKidnapping then return exports.qbx_core:Notify(locale("error.not_kidnapped"), 'error') end
+
+    local closestVehicle = lib.getClosestVehicle(GetEntityCoords(cache.ped), 5.0, false)
+    if not closestVehicle then return exports.qbx_core:Notify(locale("error.no_vehicle_found"), 'error') end
+    if not config.trunkClasses[GetVehicleClass(closestVehicle)]?.allowed or disabledTrunk[GetEntityModel(closestVehicle)] then
+        return exports.qbx_core:Notify(locale("error.cant_enter_trunk"), 'error')
+    end
+    if GetVehicleDoorAngleRatio(closestVehicle, 5) <= 0 then return exports.qbx_core:Notify(locale("error.trunk_closed"), 'error') end
+    if lib.callback.await('qb-trunk:server:getTrunkBusy', false, qbx.getVehiclePlate(closestVehicle)) then
+        return exports.qbx_core:Notify(locale("error.someone_in_trunk"), 'error')
+    end
+    if not isKidnapping or not DoesEntityExist(closestVehicle) then return end
 
     TriggerEvent('police:client:KidnapPlayer')
-    TriggerServerEvent("police:server:CuffPlayer", GetPlayerServerId(closestPlayer), false)
     Wait(50)
     TriggerServerEvent("qb-trunk:server:KidnapTrunk", GetPlayerServerId(closestPlayer), NetworkGetNetworkIdFromEntity(closestVehicle))
 end)
@@ -99,7 +117,7 @@ RegisterNetEvent('qb-trunk:client:KidnapGetIn', function(vehicleNetId)
     if closestVehicle == 0 then return end
     local vehClass = GetVehicleClass(closestVehicle)
     local plate = qbx.getVehiclePlate(closestVehicle)
-    if config.trunkClasses[vehClass].allowed then
+    if config.trunkClasses[vehClass]?.allowed then
         local isBusy = lib.callback.await('qb-trunk:server:getTrunkBusy', false, plate)
         if not disabledTrunk[GetEntityModel(closestVehicle)] then
             if not inTrunk then
@@ -114,12 +132,14 @@ RegisterNetEvent('qb-trunk:client:KidnapGetIn', function(vehicleNetId)
                             lib.playAnim(cache.ped, "fin_ext_p1-7", "cs_devin_dual-7", 8.0, 8.0, -1, 1, 999.0, false, false, false)
                             AttachEntityToEntity(cache.ped, closestVehicle, 0, offset.x, offset.y, offset.z, 0, 0, 40.0, true, true, true, true, 1, true)
                             TriggerServerEvent('qb-trunk:server:setTrunkBusy', plate, true)
+                            trunkPlate = plate
                             inTrunk = true
+                            isKidnapped = true
                             Wait(500)
-                            SetVehicleDoorShut(closestVehicle, 5, false)
+                            -- door natives only last on the client that owns the vehicle
+                            TriggerServerEvent('qb-radialmenu:trunk:server:Door', false, plate, 5)
                             exports.qbx_core:Notify(locale("success.entered_trunk"), 'success', 4000)
                             TrunkCam(true)
-                            isKidnapped = true
                         else
                             exports.qbx_core:Notify(locale("error.trunk_closed"), 'error', 2500)
                         end
@@ -156,10 +176,10 @@ end)
 RegisterNetEvent('qb-trunk:client:GetIn', function()
     local coords = GetEntityCoords(cache.ped)
     local closestVehicle = lib.getClosestVehicle(coords, 5.0, false)
-    if closestVehicle ~= 0 then
+    if closestVehicle then
         local vehClass = GetVehicleClass(closestVehicle)
         local plate = qbx.getVehiclePlate(closestVehicle)
-        if config.trunkClasses[vehClass].allowed then
+        if config.trunkClasses[vehClass]?.allowed then
             local isBusy = lib.callback.await('qb-trunk:server:getTrunkBusy', false, plate)
             if not disabledTrunk[GetEntityModel(closestVehicle)] then
                 if not inTrunk then
@@ -173,9 +193,10 @@ RegisterNetEvent('qb-trunk:client:GetIn', function()
                             lib.playAnim(cache.ped, "fin_ext_p1-7", "cs_devin_dual-7", 8.0, 8.0, -1, 1, 999.0, false, false, false)
                             AttachEntityToEntity(cache.ped, closestVehicle, 0, offset.x, offset.y, offset.z, 0, 0, 40.0, true, true, true, true, 1, true)
                             TriggerServerEvent('qb-trunk:server:setTrunkBusy', plate, true)
+                            trunkPlate = plate
                             inTrunk = true
                             Wait(500)
-                            SetVehicleDoorShut(closestVehicle, 5, false)
+                            SetVehicleDoor(closestVehicle, 5, false)
                             exports.qbx_core:Notify(locale("success.entered_trunk"), 'success', 4000)
                             TrunkCam(true)
                         else
@@ -210,6 +231,8 @@ CreateThread(function()
             sleep = 0
             SetCamRot(cam, -2.5, 0.0, vehHeading, 0.0)
             SetCamCoord(cam, drawPos.x, drawPos.y, drawPos.z + 2)
+            -- qbx_police detaches or seats the occupant on its own, and deleting the vehicle detaches them
+            if cache.vehicle or not IsEntityAVehicle(vehicle) then resetTrunkState() end
         end
         Wait(sleep)
     end
@@ -245,21 +268,13 @@ CreateThread(function()
                     if GetVehicleDoorAngleRatio(vehicle, 5) > 0 then
                         DrawText3Ds(drawPos.x, drawPos.y, drawPos.z + 0.5, locale("general.close_trunk_button"))
                         if IsControlJustPressed(0, 47) then
-                            if not IsVehicleSeatFree(vehicle, -1) then
-                                TriggerServerEvent('qb-radialmenu:trunk:server:Door', false, plate, 5)
-                            else
-                                SetVehicleDoorShut(vehicle, 5, false)
-                            end
+                            SetVehicleDoor(vehicle, 5, false)
                             Wait(100)
                         end
                     else
                         DrawText3Ds(drawPos.x, drawPos.y, drawPos.z + 0.5, locale("general.open_trunk_button"))
                         if IsControlJustPressed(0, 47) then
-                            if not IsVehicleSeatFree(vehicle, -1) then
-                                TriggerServerEvent('qb-radialmenu:trunk:server:Door', true, plate, 5)
-                            else
-                                SetVehicleDoorOpen(vehicle, 5, false, false)
-                            end
+                            SetVehicleDoor(vehicle, 5, true)
                             Wait(100)
                         end
                     end

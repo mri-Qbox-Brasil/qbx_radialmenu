@@ -1,10 +1,12 @@
 {
     "error": {
         "no_people_nearby": "Aucun joueur n'est à proximité.",
+        "no_vehicle_nearby": "Aucun véhicule à retourner à proximité.",
         "no_vehicle_found": "Aucun véhicule n'a été retrouvé.",
         "extra_deactivated": "L'extra %s ont été désactivés.",
         "extra_not_present": "L'extra %s ne sont pas présents sur ce véhicule.",
         "not_driver": "Tu n'es pas le conducteur de véhicule.",
+        "not_in_vehicle": "Tu n'es pas dans un véhicule.",
         "vehicle_driving_fast": "Ce véhicule va trop vite.",
         "seat_occupied": "Ce siège est occupé.",
         "race_harness_on": "Tu as un harnais de course. Tu ne peux pas changer.",
@@ -23,7 +25,8 @@
     },
     "success": {
         "extra_activated": "L'extra %s ont été activés.",
-        "entered_trunk": "Tu es dans le coffre."
+        "entered_trunk": "Tu es dans le coffre.",
+        "flipped_car": "Véhicule retourné avec succès !"
     },
     "info": {
         "no_variants": "Il ne semble pas y avoir de variantes pour cela.",

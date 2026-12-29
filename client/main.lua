@@ -1,4 +1,5 @@
 local config = require 'config.client'
+local isDowned = false
 
 -----------------------
 ------- Events --------
@@ -14,6 +15,8 @@ end)
 -----------------------
 
 local function convert(tbl)
+    local label = tostring(tbl.label or tbl.title or tbl.id or '')
+
     if tbl.items then
         local items = {}
         for _, v in pairs(tbl.items) do
@@ -27,43 +30,57 @@ local function convert(tbl)
 
         return {
             id = tbl.id,
-            label = tbl.label,
+            label = label,
             icon = tbl.icon,
             menu = tbl.id .. 'Menu'
         }
     end
 
+    local args = tbl.args or tbl.arg
     local action
     if tbl.event then
         action = function()
-            TriggerEvent(tbl.event, tbl.args or nil)
+            if tbl.type == 'server' then
+                TriggerServerEvent(tbl.event, args)
+            elseif tbl.type == 'command' or tbl.type == 'qbcommand' then
+                ExecuteCommand(tbl.event)
+            else
+                TriggerEvent(tbl.event, args)
+            end
         end
     elseif tbl.serverEvent then
         action = function()
-            TriggerServerEvent(tbl.serverEvent, tbl.args or nil)
+            TriggerServerEvent(tbl.serverEvent, args)
         end
     elseif tbl.action then
-        action = tbl.action(tbl.arg)
+        action = function()
+            local handler = tbl.action(args)
+            if type(handler) == 'function' or getmetatable(handler)?.__call then
+                handler()
+            end
+        end
     elseif tbl.command then
         action = function()
-            ExecuteCommand(tbl.args and ('%s %s'):format(tbl.command, tbl.args) or tbl.command)
+            ExecuteCommand(args and tbl.command .. ' ' .. args or tbl.command)
         end
     end
 
     return {
         id = tbl.id,
-        label = tbl.label,
+        label = label,
         icon = tbl.icon,
         onSelect = tbl.onSelect or function()
             if action then
                 action()
             end
         end,
-        keepOpen = tbl.keepOpen
+        keepOpen = tbl.keepOpen or tbl.shouldClose == false
     }
 end
 
 function setupVehicleMenu(isInVehicle)
+    if isDowned then return end
+
     if isInVehicle then
         -- "Veículo" abre diretamente o vehcontrol (portas, janelas, extras, plotagens, assentos são gerenciados lá)
         lib.addRadialItem({
@@ -106,7 +123,9 @@ function setupVehicleMenu(isInVehicle)
 end
 
 local function setupRadialMenu()
-    setupVehicleMenu()
+    if isDowned then return end
+
+    setupVehicleMenu(cache.vehicle and true)
 
     for _, v in pairs(config.menuItems) do
         lib.addRadialItem(convert(v))
@@ -141,14 +160,34 @@ local function isEMS()
     return QBX.PlayerData.job.type == 'ems' and QBX.PlayerData.job.onduty
 end
 
+local function removeRadialMenu()
+    lib.hideRadial()
+    lib.removeRadialItem('vehicle')
+    lib.removeRadialItem('actions')
+    lib.removeRadialItem('gangInteractions')
+    lib.removeRadialItem('jobInteractions')
+
+    for _, item in pairs(config.menuItems) do
+        lib.removeRadialItem(item.id)
+    end
+end
+
+local function removeCharacterItems()
+    lib.removeRadialItem('emergencybutton2')
+    lib.removeRadialItem('gangInteractions')
+    lib.removeRadialItem('jobInteractions')
+    lib.disableRadial(false)
+end
+
 -- Events
 RegisterNetEvent('radialmenu:client:deadradial', function(isDead)
+    isDowned = isDead
     if isDead then
         local ispolice, isems = isPolice(), isEMS()
-        if not ispolice or isems then
+        if not ispolice and not isems then
             return lib.disableRadial(true)
         end
-        lib.clearRadialItems()
+        removeRadialMenu()
         lib.addRadialItem({
             id = 'emergencybutton2',
             label = locale('options.emergency_button'),
@@ -163,9 +202,8 @@ RegisterNetEvent('radialmenu:client:deadradial', function(isDead)
             end
         })
     else
-        lib.clearRadialItems()
-        setupRadialMenu()
-        lib.disableRadial(false)
+        removeCharacterItems()
+        if QBX.PlayerData.job then setupRadialMenu() end
     end
 end)
 
@@ -191,20 +229,21 @@ RegisterNetEvent('radialmenu:client:ChangeSeat', function(id, label)
     exports.qbx_core:Notify(locale('info.switched_seats', label))
 end)
 
-RegisterNetEvent('qb-radialmenu:trunk:client:Door', function(plate, door, open)
-    if not cache.vehicle then
+RegisterNetEvent('qb-radialmenu:trunk:client:Door', function(plate, door, open, vehicleNetId)
+    local vehicle = vehicleNetId and NetworkGetEntityFromNetworkId(vehicleNetId) or cache.vehicle
+    if not vehicle then
         return
     end
 
-    local pl = qbx.getVehiclePlate(cache.vehicle)
+    local pl = qbx.getVehiclePlate(vehicle)
     if pl ~= plate then
         return
     end
 
     if open then
-        SetVehicleDoorOpen(cache.vehicle, door, false, false)
+        SetVehicleDoorOpen(vehicle, door, false, false)
     else
-        SetVehicleDoorShut(cache.vehicle, door, false)
+        SetVehicleDoorShut(vehicle, door, false)
     end
 end)
 
@@ -212,33 +251,26 @@ RegisterNetEvent('qb-radialmenu:client:noPlayers', function()
     exports.qbx_core:Notify(locale('error.no_people_nearby'), 'error', 2500)
 end)
 
+---Doors moved by a client that does not own the vehicle fall back for everyone else.
+---@param vehicle number
+---@param door number
+---@param open boolean
+function SetVehicleDoor(vehicle, door, open)
+    if not NetworkHasControlOfEntity(vehicle) then
+        TriggerServerEvent('qb-radialmenu:trunk:server:Door', open, qbx.getVehiclePlate(vehicle), door)
+    elseif open then
+        SetVehicleDoorOpen(vehicle, door, false, false)
+    else
+        SetVehicleDoorShut(vehicle, door, false)
+    end
+end
+
 RegisterNetEvent('qb-radialmenu:client:openDoor', function(id)
     local door = id
     local coords = GetEntityCoords(cache.ped)
     local closestVehicle = cache.vehicle or lib.getClosestVehicle(coords, 5.0, false)
     if closestVehicle and closestVehicle ~= 0 then
-        if closestVehicle ~= cache.vehicle then
-            local plate = qbx.getVehiclePlate(closestVehicle)
-            if GetVehicleDoorAngleRatio(closestVehicle, door) > 0.0 then
-                if not IsVehicleSeatFree(closestVehicle, -1) then
-                    TriggerServerEvent('qb-radialmenu:trunk:server:Door', false, plate, door)
-                else
-                    SetVehicleDoorShut(closestVehicle, door, false)
-                end
-            else
-                if not IsVehicleSeatFree(closestVehicle, -1) then
-                    TriggerServerEvent('qb-radialmenu:trunk:server:Door', true, plate, door)
-                else
-                    SetVehicleDoorOpen(closestVehicle, door, false, false)
-                end
-            end
-        else
-            if GetVehicleDoorAngleRatio(closestVehicle, door) > 0.0 then
-                SetVehicleDoorShut(closestVehicle, door, false)
-            else
-                SetVehicleDoorOpen(closestVehicle, door, false, false)
-            end
-        end
+        SetVehicleDoor(closestVehicle, door, GetVehicleDoorAngleRatio(closestVehicle, door) <= 0.0)
     else
         exports.qbx_core:Notify(locale('error.no_vehicle_found'), 'error', 2500)
     end
@@ -277,15 +309,10 @@ AddEventHandler('onResourceStart', function(resource)
     end
 end)
 
-AddEventHandler('onResourceStop', function(resource)
-    if cache.resource ~= resource then
-        return
-    end
-    lib.clearRadialItems()
-end)
-
 -- Sets the metadata when the player spawns
 AddEventHandler('QBCore:Client:OnPlayerLoaded', function()
+    isDowned = false
+    removeCharacterItems()
     setupRadialMenu()
 end)
 
@@ -296,7 +323,7 @@ end)
 
 RegisterNetEvent('QBCore:Client:SetDuty', function(onDuty)
     lib.removeRadialItem('jobInteractions')
-    if onDuty and config.jobItems[QBX.PlayerData.job.name] then
+    if onDuty and not isDowned and config.jobItems[QBX.PlayerData.job.name] then
         lib.addRadialItem(convert({
             id = 'jobInteractions',
             label = locale('general.job_radial'),
@@ -308,7 +335,7 @@ end)
 
 RegisterNetEvent('QBCore:Client:OnGangUpdate', function(gang)
     lib.removeRadialItem('gangInteractions')
-    if config.gangItems[gang.name] and next(config.gangItems[gang.name]) then
+    if not isDowned and config.gangItems[gang.name] and next(config.gangItems[gang.name]) then
         lib.addRadialItem(convert({
             id = 'gangInteractions',
             label = locale('general.gang_radial'),

@@ -3,7 +3,7 @@ game 'gta5'
 
 description 'qbx_radialmenu'
 repository 'https://github.com/Qbox-project/qbx_radialmenu'
-version '0.1.4'
+version '0.2.0'
 ox_lib 'locale'
 
 
@@ -26,5 +26,6 @@ files {
     'locales/*.json',
 }
 
+provide 'qb-radialmenu'
 lua54 'yes'
 use_experimental_fxv2_oal 'yes'
